@@ -544,7 +544,13 @@ def amap_json(url, key):
         return json.loads(raw)
     except ValueError:
         print("  高德返回的不是 JSON：" + clean(raw.replace(key, "<KEY>"))[:300])
-        raise AmapQuota("NOT_JSON 返回的不是数据，key 可能被封禁或请求被拦截")
+        try:                                      # 对照：用假 key 再问一次。假 key 能拿到正常报错，说明被拦的是 key；也被拦说明是本机 IP
+            json.loads(fetch("https://restapi.amap.com/v5/place/text?" + urllib.parse.urlencode(
+                {"keywords": "公园", "region": DEFAULT_DISTRICT, "key": "0" * 32}), retries=0))
+            who = "KEY_BLOCKED 高德拦截了当前 key"
+        except Exception:
+            who = "IP_BLOCKED 高德拦截了抓取服务器的 IP，与 key 无关"
+        raise AmapQuota(who)
 
 
 def amap_search(key, keywords, adcode, page=1):

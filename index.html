@@ -677,7 +677,7 @@
       const st = PLACES.status || {}, ds = Object.values(PLACES.districts || {}), old = ds.filter(plOld);
       const range = a => { const t = a.map(d => d.updated || '').sort(), x = mdOf(t[0]), y = mdOf(t[t.length - 1]); return x === y ? x : `${x}–${y}`; };
       const e = st.error || '';
-      const why = /缺少 AMAP_KEY/.test(e) ? '还没有配置高德密钥' : /LIMIT|QUOTA/.test(e) ? '高德接口的查询额度用完了' : /KEY|JSON/i.test(e) ? '高德接口拒绝了请求，需要更换密钥' : e ? '高德接口暂时出错' : '正在分批恢复刷新';
+      const why = /缺少 AMAP_KEY/.test(e) ? '还没有配置高德密钥' : /LIMIT|QUOTA/.test(e) ? '高德接口的查询额度用完了' : /IP_BLOCKED/.test(e) ? '高德接口拦截了抓取服务器' : /USER_?KEY|KEY_BLOCKED|NOT_JSON/.test(e) ? '高德接口拒绝了请求，需要更换密钥' : e ? '高德接口暂时出错' : '正在分批恢复刷新';
       const text = old.length === ds.length ? `数据停在 ${range(ds)}` : old.length ? `${old.length} 个区停在 ${range(old)}，其余 ${range(ds.filter(d => !plOld(d)))}` : st.ok ? `${ds.length} 个区 · ${range(ds)} 更新` : `更新中断，数据停在 ${range(ds)}`;
       return { bad: !st.ok || old.length > 0, text, why };
     }
