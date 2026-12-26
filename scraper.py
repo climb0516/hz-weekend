@@ -108,7 +108,8 @@ def ymd(s):
     return f"{int(m.group(1)):04d}-{int(m.group(2)):02d}-{int(m.group(3)):02d}" if m else None
 
 
-# ── 天气：中国天气网（实况 / 预警 / 生活指数 / 限行 / 7 天文字预报 / 5 天 AQI）──
+# ── 天气：中国天气网（实况 / 预警 / 生活指数 / 限行 / 5 天 AQI）──
+# 7 天预报页对 GitHub Actions 返回 403，2026-12-26 起不再请求，逐日预报全部用 Open-Meteo
 def wcn_index():
     t = fetch(f"http://d1.weather.com.cn/weather_index/{WCN_CITY}.html?_={int(time.time()*1000)}", headers=WCN_REF)
     sk = js_var(t, "dataSK") or {}
@@ -127,36 +128,40 @@ def wcn_index():
     return now, alarms, indices
 
 
-def wcn_7d():
-    """7 天文字预报（多云转小雨、风向风力），按日期返回。"""
-    t = fetch(f"http://www.weather.com.cn/weather/{WCN_CITY}.shtml", headers=WCN_REF)
-    today = now_cst().date()
-    out = {}
-    for i, li in enumerate(re.findall(r'<li class="sky[^"]*">(.*?)</li>', t, re.S)[:7]):
-        wea = re.search(r'<p title="([^"]+)" class="wea"', li)
-        tem = re.search(r'<p class="tem">\s*(?:<span>(-?\d+)</span>/)?<i>(-?\d+)℃</i>', li)
-        win = re.findall(r'<span title="([^"]+)"', li)
-        lvl = re.search(r"<i>([^<]*级[^<]*)</i>", li)
-        out[(today + timedelta(days=i)).isoformat()] = {
-            "text": wea.group(1) if wea else "",
-            "wind": ("转".join(dict.fromkeys(win)) + " " + (lvl.group(1) if lvl else "")).strip(),
-        }
-    return out
-
-
 def wcn_aqi():
     t = fetch(f"http://d1.weather.com.cn/aqi_7d/XiangJiAqiFc5d/{WCN_CITY}.html", headers=WCN_REF)
     d = js_var(t, "json") or {}
     return {ymd(x["000"]): {"aqi": int(x["001"]), "level": x["002"]} for x in d.get("2001007", []) if x.get("001")}
 
 
-# ── 天气兜底与逐小时：Open-Meteo（全球可达）────────────────────
+# ── 天气预报主来源：Open-Meteo 逐日 + 逐小时（全球可达）──────────────
+WMO_TEXT = {0: "晴", 1: "晴间多云", 2: "多云", 3: "阴", 45: "雾", 48: "雾", 51: "小雨", 53: "小雨", 55: "小雨", 56: "冻雨", 57: "冻雨",
+            61: "小雨", 63: "中雨", 65: "大雨", 66: "冻雨", 67: "冻雨", 71: "小雪", 73: "中雪", 75: "大雪", 77: "小雪",
+            80: "阵雨", 81: "阵雨", 82: "强阵雨", 85: "阵雪", 86: "阵雪", 95: "雷阵雨", 96: "雷阵雨伴冰雹", 99: "雷阵雨伴冰雹"}
+
+
+def wmo_text(code, pop, rain):
+    """逐日天气代码 → 中文描述。代码取的是全天最严重的一刻，概率低于 40% 且不到 1mm 的零星降水写成多云，
+    否则页面会按「有雨」给建议（页面按描述里的「雨 / 雪」判断）。"""
+    if code is not None and code >= 51 and (pop or 0) < 40 and (rain or 0) < 1:
+        return "多云"
+    return WMO_TEXT.get(code, "")
+
+
+def wind_text(deg, kmh):
+    """主导风向角度 + 最大风速（km/h）→「西南风 3级」（蒲福风级）。"""
+    if deg is None or kmh is None:
+        return ""
+    level = sum(kmh >= x for x in (1, 6, 12, 20, 29, 39, 50, 62, 75, 89, 103, 118))
+    return f"{'北 东北 东 东南 南 西南 西 西北'.split()[round(deg / 45) % 8]}风 {level}级"
+
+
 def open_meteo():
     q = urllib.parse.urlencode({
         "latitude": LAT, "longitude": LON, "timezone": "Asia/Shanghai", "forecast_days": 10,
         "current": "temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m",
         "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,"
-                 "precipitation_sum,uv_index_max,sunrise,sunset,wind_speed_10m_max",
+                 "precipitation_sum,uv_index_max,sunrise,sunset,wind_speed_10m_max,wind_direction_10m_dominant",
         "hourly": "temperature_2m,precipitation_probability,weather_code",
     })
     d = fetch_json(f"https://api.open-meteo.com/v1/forecast?{q}")
@@ -167,6 +172,8 @@ def open_meteo():
         "pop": dl["precipitation_probability_max"][i], "rain": dl["precipitation_sum"][i],
         "uv": dl["uv_index_max"][i], "wind_max": dl["wind_speed_10m_max"][i],
         "sunrise": (dl["sunrise"][i] or "")[11:], "sunset": (dl["sunset"][i] or "")[11:],
+        "text": wmo_text(dl["weather_code"][i], dl["precipitation_probability_max"][i], dl["precipitation_sum"][i]),
+        "wind": wind_text(dl["wind_direction_10m_dominant"][i], dl["wind_speed_10m_max"][i]),
     } for i in range(len(dl["time"]))]
     hl = d["hourly"]
     hourly = {}
@@ -415,7 +422,7 @@ def load_old():
 def main():
     old = load_old()
     old_src = {s["id"]: s for s in old.get("sources", [])}
-    weather_ids = ("wcn_index", "wcn_7d", "wcn_aqi", "open_meteo", "open_meteo_aqi")
+    weather_ids = ("wcn_index", "wcn_aqi", "open_meteo", "open_meteo_aqi")
     store = {k: v for k, v in old.get("store", {}).items() if k in weather_ids}   # 天气类来源上一次成功的结果，失败时兜底
     sources = []
 
@@ -442,7 +449,6 @@ def main():
         return [x for x in old.get(key, []) if x.get("source") == source]
 
     wi = run("wcn_index", "中国天气网 实况/指数", lambda: list(wcn_index()))
-    w7 = run("wcn_7d", "中国天气网 7 天预报", wcn_7d)
     wa = run("wcn_aqi", "中国天气网 AQI 预报", wcn_aqi)
     om = run("open_meteo", "Open-Meteo 天气", lambda: list(open_meteo()))
     oa = run("open_meteo_aqi", "Open-Meteo 空气", open_meteo_aqi)
@@ -473,11 +479,10 @@ def main():
     events = [x for x in events if not x.get("end") or x["end"][:10] >= today]
     free = [x for x in free if not x.get("end") or x["end"][:10] >= today]
 
-    # 天气合并：Open-Meteo 给数值，中国天气网给中文描述，AQI 优先站点预报
+    # 天气合并：逐日预报（数值、中文描述、风）用 Open-Meteo，AQI 优先中国天气网预报
     daily, hourly, cur = om or [[], {}, {}]
-    w7, wa, oa = w7 or {}, wa or {}, oa or {}
+    wa, oa = wa or {}, oa or {}
     for d in daily:
-        d.update(w7.get(d["date"], {}))
         if d["date"] in wa:
             d["aqi"], d["aqi_level"] = wa[d["date"]]["aqi"], wa[d["date"]]["level"]
         elif d["date"] in oa:

@@ -50,7 +50,7 @@
 ```
 GitHub Actions（触发：每 3 小时一次 / 手动 dispatch / push 修改 scraper.py 或 workflow）
   ↓ python scraper.py（Python 3.12，只用标准库；Secrets 注入 AMAP_KEY）
-  ↓ 天气：Open-Meteo 数值 + 中国天气网中文描述 / 实况 / 指数 / 预警 / 限行 / AQI
+  ↓ 天气：Open-Meteo 逐日 / 逐小时预报 + 中国天气网实况 / 指数 / 预警 / 限行 / AQI
   ↓ 展览：省博 / 浙美 / 国美 / 自然博物院 / 豆瓣同城，去掉已撤展，同名展保留官方来源
   ↓ 活动：豆瓣同城 / 秀动 / 浙江图书馆 / 杭州图书馆
   ↓ 写入 data.json
@@ -70,8 +70,8 @@ GitHub Pages（index.html 读取 data.json、places.json，另读拼假攻略站
 |---|---|---|---|
 | [高德开放平台 Web 服务](https://lbs.amap.com/api/webservice/guide/api-advanced/newpoisearch) | 接口（`v5/place/text` 搜索、`v5/place/detail` 详情） | 搜索每次运行最多 100 次调用（`AMAP_BUDGET`），一个区要 27 次，所以每次最多刷新 3 个区；每页 25 条；每区每类最多保留 30 个 | 需要 `AMAP_KEY`；余杭每天刷新，其余区 5 天轮一遍；只保留有照片的地点；写入 `places.json` |
 | [高德扫街榜网页版](https://www.amap.com/ranking/hangzhou) | 网页解析（服务端渲染静态页） | 状元榜·美食 / 极致甄选 / 状元榜·景点 各前 20；另请求 13 个区页标注所在区 | 每天只检查一次；网页版目前是 2025 年度榜，完整的 2026 榜只在 App 里 |
-| [Open-Meteo](https://open-meteo.com) | 接口（forecast + air-quality） | 10 天逐日、逐小时（只存周末两天）；空气 5 天逐小时 PM2.5 | 全球可达，天气数值主力；空气质量兜底 |
-| [中国天气网](http://www.weather.com.cn/weather/101210101.shtml) | 接口（d1 数据脚本，需带 Referer）+ 网页解析（7 天预报页） | 实况、预警、12 项生活指数；7 天文字预报；5 天 AQI | 城市编码 `101210101`（杭州） |
+| [Open-Meteo](https://open-meteo.com) | 接口（forecast + air-quality） | 10 天逐日、逐小时（只存周末两天）；空气 5 天逐小时 PM2.5 | 全球可达，天气预报主来源（含中文描述、风向风力）；空气质量兜底 |
+| [中国天气网](http://www.weather.com.cn/weather/101210101.shtml) | 接口（d1 数据脚本，需带 Referer） | 实况、预警、12 项生活指数；5 天 AQI | 城市编码 `101210101`（杭州）；7 天预报页对 GitHub Actions 返回 403，2026-12-26 起不再使用 |
 | [浙江省博物馆](https://www.zjmuseum.com.cn/cn/) | 接口（官网 SPA 背后的 JSON，POST） | 正在展出的临展，每页 20 条 | 统一标「免费（需预约）」 |
 | [浙江美术馆](https://www.zjam.org.cn/Site/Exbition/ExbitionList.aspx?type=1) | 网页解析（ASP.NET 静态页，GBK） | 正在展出 type=1 + 即将展出 type=2 | 统一标「免费」 |
 | [中国美术学院美术馆](https://caam.caa.edu.cn/zl/dqzl.htm) | 网页解析 | 当前展览 + 展览预告 | 证书链不完整，只对这个域名跳过 TLS 校验；收费情况未知 |
@@ -112,7 +112,7 @@ GitHub Pages（index.html 读取 data.json、places.json，另读拼假攻略站
 - 容错 `run()`：每个来源单独 try；天气类失败用 `store` 里上一次成功的结果，列表类失败用上一份 data.json 里同 `source` 的条目，并标 `stale`
 
 **天气合并**（`main()`）
-- 逐日以 Open-Meteo 为底（温度四舍五入、降雨概率、降水量、紫外线、风速、日出日落），叠加中国天气网 7 天的中文描述和风力
+- 逐日以 Open-Meteo 为底（温度四舍五入、降雨概率、降水量、紫外线、风速、日出日落）；中文描述 `wmo_text()` 由天气代码换算（概率 < 40% 且 < 1mm 的零星降水写成多云），风 `wind_text()` 由主导风向和最大风速换算成「西南风 3级」
 - AQI：优先中国天气网 5 天预报；没有时用 Open-Meteo PM2.5 日均值按国标分段粗算等级（≤ 35 优、≤ 75 良、≤ 115 轻度、≤ 150 中度、≤ 250 重度，以上严重）
 - 实况取不到温度时用 Open-Meteo `current` 兜底
 - 逐小时只保留周末两天
@@ -173,7 +173,7 @@ GitHub Pages（index.html 读取 data.json、places.json，另读拼假攻略站
   "free":   [ { "title": "...", "start": "...", "end": "...", "published?": "2026-10-21", "place": "杭州图书馆",
                 "cat": "讲座", "free": true, "fee": "免费", "source": "杭州图书馆", "url": "..." } ],
   "sources": [ { "id": "zjam", "name": "浙江美术馆", "ok": true, "stale": false, "count": 6, "updated": "...", "error?": "..." } ],
-  "store": { "wcn_index": ..., "wcn_7d": ..., "wcn_aqi": ..., "open_meteo": ..., "open_meteo_aqi": ... }   // 天气类来源上一次成功的结果，失败时兜底
+  "store": { "wcn_index": ..., "wcn_aqi": ..., "open_meteo": ..., "open_meteo_aqi": ... }   // 天气类来源上一次成功的结果，失败时兜底
 }
 ```
 

@@ -389,7 +389,7 @@
     <h2 class="section-title">📡 数据来源</h2>
     <div class="panel sources" id="sources"></div>
     <p class="foot">
-      天气每 3 小时自动抓取一次：数值来自 Open-Meteo，中文天气描述、生活指数、空气质量预报来自中国天气网。展览以各馆官网为准，豆瓣同城、秀动为第三方发布，时间票价以活动页为准。<br>
+      天气每 3 小时自动抓取一次：天气预报来自 Open-Meteo，实况、预警、生活指数、空气质量预报来自中国天气网。展览以各馆官网为准，豆瓣同城、秀动为第三方发布，时间票价以活动页为准。<br>
       浙江省博物馆、浙江自然博物院等需提前在官方小程序预约。杭州限行为工作日早晚高峰错峰限行，周末和法定节假日不限行。
     </p>
     </div>
@@ -409,7 +409,7 @@
     const dayDiff = (a, b) => Math.round((pd(b) - pd(a)) / 86400000);
     const todayStr = () => { const d = new Date(Date.now() + (480 + new Date().getTimezoneOffset()) * 60000); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 
-    // 天气图标：优先按中国天气网中文描述，退回 Open-Meteo WMO 代码
+    // 天气图标：优先按中文描述，退回 Open-Meteo WMO 代码
     function icon(text, code) {
       const t = text || '';
       if (/雷/.test(t)) return '⛈';
