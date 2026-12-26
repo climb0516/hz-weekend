@@ -537,13 +537,23 @@ class AmapQuota(Exception):
     pass
 
 
+def amap_json(url, key):
+    """请求高德接口。key 被封禁时高德返回的不是 JSON，把响应开头（去掉 key）打进日志方便排查，并停止本次请求。"""
+    raw = fetch(url)
+    try:
+        return json.loads(raw)
+    except ValueError:
+        print("  高德返回的不是 JSON：" + clean(raw.replace(key, "<KEY>"))[:300])
+        raise AmapQuota("NOT_JSON 返回的不是数据，key 可能被封禁或请求被拦截")
+
+
 def amap_search(key, keywords, adcode, page=1):
     q = urllib.parse.urlencode({"keywords": keywords, "region": adcode, "city_limit": "true", "page_size": 25,
                                 "page_num": page, "show_fields": "business,photos", "key": key})
-    d = fetch_json(f"https://restapi.amap.com/v5/place/text?{q}")
+    d = amap_json(f"https://restapi.amap.com/v5/place/text?{q}", key)
     if d.get("status") != "1":
-        info = d.get("info", "")
-        if "LIMIT" in info or "QUOTA" in info or info in ("INVALID_USER_KEY", "USERKEY_PLAT_NOMATCH"):
+        info = f'{d.get("info", "")}（{d.get("infocode", "")}）'
+        if "LIMIT" in info or "QUOTA" in info or "USER_KEY" in info or "USERKEY" in info:
             raise AmapQuota(info)
         raise RuntimeError(info)
     return d.get("pois") or []
@@ -663,6 +673,9 @@ def places():
         except Exception as e:
             err = f"{type(e).__name__}: {e}"[:120]
             continue
+        if not any(cats.values()):                # 一条都没有按失败算，沿用旧数据，不当成「没有地点」
+            err = f"{names[code]}返回 0 个地点"
+            continue
         dists[code] = {"name": names[code], "updated": now_cst().isoformat(timespec="seconds"), "cats": cats}
         done.append(names[code])
     for d in dists.values():                      # 过滤规则调整后，旧数据也按新规则筛一遍
@@ -734,7 +747,7 @@ def rankings(key, old):
     for i in range(0, len(need), 10):
         batch = need[i:i + 10]
         q = urllib.parse.urlencode({"id": "|".join(x["id"] for x in batch), "show_fields": "business,photos", "key": key})
-        d = fetch_json(f"https://restapi.amap.com/v5/place/detail?{q}")
+        d = amap_json(f"https://restapi.amap.com/v5/place/detail?{q}", key)
         for p in d.get("pois") or []:
             known[p["id"]] = slim_poi(p, "")
         time.sleep(0.35)

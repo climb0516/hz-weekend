@@ -181,11 +181,13 @@
 
     /* 来源 */
     .sources { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; padding: 14px; }
-    .src { display: flex; align-items: center; gap: 8px; font-size: 12.5px; min-width: 0; }
+    .src { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 8px; font-size: 12.5px; min-width: 0; }
     .src i { width: 8px; height: 8px; border-radius: 50%; background: var(--good); flex-shrink: 0; }
     .src i.stale { background: var(--warn); }
     .src i.fail { background: var(--bad); }
-    .src span { color: var(--text-3); margin-left: auto; white-space: nowrap; }
+    .src span { color: var(--text-3); margin-left: auto; min-width: 0; overflow-wrap: anywhere; }
+    .pl-stale { margin: 0 0 10px; padding: 9px 12px; border-radius: 10px; font-size: 12.5px; line-height: 1.6; color: var(--text-2); overflow-wrap: anywhere;
+      border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent); background: color-mix(in srgb, var(--warn) 10%, transparent); }
     .foot { color: var(--text-3); font-size: 12px; margin-top: 18px; line-height: 1.7; }
 
     @media (max-width: 1080px) {
@@ -366,6 +368,7 @@
     </div>
 
     <h2 class="section-title" id="places">🧭 玩什么 <small id="pl-sub"></small></h2>
+    <div class="pl-stale" id="pl-stale" hidden></div>
     <div class="chips" id="pl-district"></div>
     <div class="bar2"><div class="chips" id="pl-cats"></div><div class="seg" id="pl-fee"></div></div>
     <div class="pgrid" id="pl-grid"></div>
@@ -654,14 +657,33 @@
       const srcs = data.sources || [];
       $('#sources').innerHTML = srcs.map(s => `<div class="src" title="${esc(s.error || '')}"><i class="${s.ok ? '' : s.stale ? 'stale' : 'fail'}"></i>${esc(s.name)}
         <span>${s.ok ? s.count + ' 条' : s.stale ? '旧数据' : '失败'}</span></div>`).join('');
-      const bad = srcs.filter(s => !s.ok).length;
+      const pl = placesState();
+      if (pl) $('#sources').insertAdjacentHTML('beforeend', `<div class="src"><i class="${pl.bad ? 'stale' : ''}"></i>高德地点推荐
+        <span>${esc(pl.text)}</span></div>`);
+      $('#pl-stale').hidden = !pl?.bad;
+      if (pl?.bad) $('#pl-stale').textContent = `⚠️ 地点推荐：${pl.text}（${pl.why}）。旧数据的营业时间和人均，出发前请再确认。`;
+      const bad = srcs.filter(s => !s.ok).length + (pl?.bad ? 1 : 0);
       $('#dot').classList.toggle('stale', bad > 0);
       const t = new Date(data.updated);
       $('#updated').textContent = `${t.getMonth() + 1}/${t.getDate()} ${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')} 更新` + (bad ? ` · ${bad} 个来源异常` : '');
     }
 
+    // 地点推荐的状态：正常 5 天轮一遍，超过 8 天没刷新的区算停更；接口报错也算异常。日期按区写清楚，不笼统写一个
+    const mdOf = t => t ? `${+t.slice(5, 7)}/${+t.slice(8, 10)}` : '未知日期';
+    const plOld = d => !d.updated || Date.now() - new Date(d.updated) > 8 * 864e5;
+    function placesState() {
+      if (!PLACES && !placesFailed) return null;
+      if (!PLACES) return { bad: true, text: '读取失败', why: '地点数据没有读取到' };
+      const st = PLACES.status || {}, ds = Object.values(PLACES.districts || {}), old = ds.filter(plOld);
+      const range = a => { const t = a.map(d => d.updated || '').sort(), x = mdOf(t[0]), y = mdOf(t[t.length - 1]); return x === y ? x : `${x}–${y}`; };
+      const e = st.error || '';
+      const why = /缺少 AMAP_KEY/.test(e) ? '还没有配置高德密钥' : /LIMIT|QUOTA/.test(e) ? '高德接口的查询额度用完了' : /KEY|JSON/i.test(e) ? '高德接口拒绝了请求，需要更换密钥' : e ? '高德接口暂时出错' : '正在分批恢复刷新';
+      const text = old.length === ds.length ? `数据停在 ${range(ds)}` : old.length ? `${old.length} 个区停在 ${range(old)}，其余 ${range(ds.filter(d => !plOld(d)))}` : st.ok ? `${ds.length} 个区 · ${range(ds)} 更新` : `更新中断，数据停在 ${range(ds)}`;
+      return { bad: !st.ok || old.length > 0, text, why };
+    }
+
     // ── 去哪玩：高德 POI，按区 × 类别，「推荐」按周末天气混排 ──
-    let PLACES = null;
+    let PLACES = null, placesFailed = false;
     const plState = { district: store.get('district', null), cat: store.get('plCat', 'rec'), fee: store.get('plFee', 'all'), more: false };
     const CAT_ICON = { rec: '✨', camp: '⛺', outdoor: '🌲', kids: '🧒', indoor: '☔', food: '🍜' };
     const FEE = { free: ['免费', 'fee-free'], paid: ['收费', 'fee-paid'], '': ['门票待确认', 'fee-unk'] };
@@ -670,11 +692,8 @@
         PLACES = await fetch('places.json', { cache: 'no-cache' }).then(r => r.json());
         renderPlaces(); renderFood();
         route();
-        // 地点推荐的抓取状态并入底部「数据来源」
-        const st = PLACES.status || {};
-        $('#sources').insertAdjacentHTML('beforeend', `<div class="src" title="${esc(st.error || '')}"><i class="${st.ok ? '' : 'stale'}"></i>高德地点推荐
-          <span>${st.ok ? `${Object.keys(PLACES.districts).length} 个区` : esc(st.error || '异常') + '，沿用旧数据'}</span></div>`);
-      } catch (e) { console.error(e); $('#pl-grid').innerHTML = '<div class="panel empty" style="grid-column:1/-1">地点数据加载失败</div>'; }
+        renderSources(DATA);   // 地点推荐的状态并入顶部异常数和底部「数据来源」
+      } catch (e) { console.error(e); $('#pl-grid').innerHTML = '<div class="panel empty" style="grid-column:1/-1">地点数据加载失败</div>'; if (!PLACES) { placesFailed = true; renderSources(DATA); } }
     }
     function weekendRainy() {
       if (!DATA) return false;
@@ -738,7 +757,7 @@
       const shown = plState.more ? list : list.slice(0, 12);
       const rainy = weekendRainy();
       const nFree = shown.filter(x => x.fee === 'free').length;
-      $('#pl-sub').textContent = `${D.name}区 · 免费的优先 · 点卡片看详情`;
+      $('#pl-sub').textContent = `${D.name}区 · ${plOld(D) ? `数据停在 ${mdOf(D.updated)}` : `${mdOf(D.updated)} 更新`} · 免费的优先 · 点卡片看详情`;
       $('#pl-grid').innerHTML = (plState.cat === 'rec' ? `<div class="rec-why" style="grid-column:1/-1">${rainy ? '☔ 周末两天有雨，优先室内遛娃、博物馆' : '🌿 周末天气还行，优先露营、户外和遛娃'} · 这一屏 ${nFree} 个免费</div>` : '')
         + (shown.length ? shown.map(placeCard).join('') : '<div class="panel empty" style="grid-column:1/-1">这个区暂时没有这类地点</div>')
         + (list.length > shown.length ? `<a class="panel see-all" href="${listHash({ k: 'places', d: plState.district, c: plState.cat, f: plState.fee })}">查看全部 ${list.length} 个 →</a>` : '');
@@ -777,7 +796,7 @@
       $('#fd-tabs').innerHTML = tabs.map(([k, n]) => `<button class="chip ${fdState.tab === k ? 'active' : ''}" data-t="${k}">${esc(n)}<span class="n">${foodList(k).length}</span></button>`).join('');
       const list = foodList(fdState.tab), shown = fdState.more ? list : list.slice(0, 10);
       const title = PLACES.rankings?.title?.food || '';
-      $('#fd-sub').textContent = fdState.tab === 'rank' ? `${title}（高德扫街榜网页版）· ${D?.name || ''}区上榜的排前面` : `${D?.name || ''}区 · 高德评分`;
+      $('#fd-sub').textContent = fdState.tab === 'rank' ? `${title}（高德扫街榜网页版）· ${D?.name || ''}区上榜的排前面` : `${D?.name || ''}区 · 高德评分 · ${D && plOld(D) ? `数据停在 ${mdOf(D.updated)}` : `${mdOf(D?.updated)} 更新`}`;
       $('#fd-list').innerHTML = (shown.length ? shown.map(foodRow).join('') : '<div class="panel empty" style="grid-column:1/-1">暂无</div>')
         + (list.length > shown.length ? `<a class="panel see-all" href="${listHash({ k: 'food', d: plState.district, t: fdState.tab })}">查看全部 ${list.length} 家 →</a>` : '');
     }
